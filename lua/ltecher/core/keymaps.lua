@@ -1,5 +1,7 @@
 vim.g.mapleader = " "
+
 vim.g.last_compile_command = ""
+vim.g.last_compile_bufnr = -1
 
 local function run_compile_command()
 	local command = vim.fn.input({
@@ -14,24 +16,41 @@ local function run_compile_command()
 
 	vim.g.last_compile_command = command
 
-	vim.cmd.terminal(command)
-	vim.cmd.startinsert()
-end
+	local bufnr = vim.g.last_compile_bufnr
+	local reuse =
+		vim.api.nvim_buf_is_valid(bufnr)
+		and vim.bo[bufnr].buftype == "terminal"
+		and vim.b[bufnr].terminal_job_id == nil
 
-local function delete_keep_window()
-	vim.cmd.stopinsert()
+	local found_buffer = false
 
-	local buf = vim.api.nvim_get_current_buf()
-	local win = vim.api.nvim_get_current_win()
-	local alt = vim.fn.bufnr("#")
+	if reuse then
+		local win = nil
+		for _, w in ipairs(vim.api.nvim_list_wins()) do
+			if vim.api.nvim_win_get_buf(w) == bufnr then
+				win = w
+				break
+			end
+		end
 
-	if alt > 0 and vim.api.nvim_buf_is_valid(alt) and alt ~= buf then
-		vim.api.nvim_win_set_buf(win, alt)
-	else
-		vim.api.nvim_win_set_buf(win, vim.api.nvim_create_buf(true, false))
+		if win then
+			vim.api.nvim_set_current_win(win)
+			found_buffer = true
+		end
 	end
 
-	vim.api.nvim_buf_delete(buf, { force = true })
+	if not found_buffer then
+		vim.cmd("botright split")
+	end
+
+	vim.cmd.terminal(command)
+	vim.g.last_compile_bufnr = vim.api.nvim_get_current_buf()
+
+	if vim.api.nvim_buf_is_valid(bufnr) then
+		vim.api.nvim_buf_delete(bufnr, { force = true })
+	end
+
+	vim.cmd.startinsert()
 end
 
 local keymap = vim.keymap
@@ -46,39 +65,6 @@ keymap.set("n", "<leader>-", "<C-x>", { desc = "Decrement number" })
 
 -- Terminal
 keymap.set("t", "<A-x>", "<C-\\><C-n>", { desc = "Exit terminal mode" })
-vim.api.nvim_create_autocmd("TermClose", {
-	callback = function(args)
-		local buf = args.buf
-
-		vim.schedule(function()
-			if not vim.api.nvim_buf_is_valid(buf) then
-				return
-			end
-
-			vim.cmd("stopinsert")
-
-			vim.api.nvim_buf_set_keymap(buf, "n", "q", "", {
-				noremap = true,
-				silent = true,
-				nowait = true,
-				callback = delete_keep_window
-			})
-
-			vim.api.nvim_buf_set_keymap(
-				buf,
-				"t",
-				"q",
-				"",
-				{
-					noremap = true,
-					silent = true,
-					nowait = true,
-					callback = delete_keep_window,
-				}
-			)
-		end)
-	end,
-})
 keymap.set("n", "<leader>cc", run_compile_command, { desc = "Run compile command" })
 
 -- Line movement
